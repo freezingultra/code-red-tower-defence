@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CODE RED: TOWER DEFENCE</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Main Menu Screen -->
+  <div id="mainMenu" class="overlay">
+    <div class="menu-box" style="max-width: 600px;">
+      <h1 style="color: #ff4444; font-size: 56px; margin-bottom: 10px; text-shadow: 0 0 30px rgba(255, 68, 68, 0.8);">
+        ⚠️ CODE RED ⚠️
+      </h1>
+      <h2 style="color: #fff; font-size: 32px; margin-bottom: 30px;">TOWER DEFENCE</h2>
+      
+      <p style="color: #aaa; margin-bottom: 30px; font-size: 16px;">
+        Defend your territory against endless waves of enemies!<br>
+        Place towers strategically and upgrade them to survive.
+      </p>
+      
+      <button id="playBtn" class="menu-btn" style="font-size: 24px; padding: 20px 60px; margin: 15px;">
+        ▶️ PLAY GAME
+      </button>
+      
+      <button id="howToPlayBtn" class="menu-btn" style="background: linear-gradient(135deg, #4a9eff 0%, #2d5f9e 100%);">
+        📖 How to Play
+      </button>
+      
+      <div style="margin-top: 30px;">
+        <h3 style="color: #00ff88; margin-bottom: 15px;">Select Difficulty</h3>
+        <div style="display: flex; gap: 10px; justify-content: center;">
+          <button class="difficulty-btn active" data-difficulty="easy" style="background: linear-gradient(135deg, #4CAF50 0%, #388E3C 100%); border: 2px solid transparent; color: #fff; padding: 12px 24px; border-radius: 8px; cursor: pointer; font-weight: bold; transition: all 0.3s;">
+            😊 Easy
+          </button>
+          <button class="difficulty-btn" data-difficulty="normal" style="background: linear-gradient(135deg, #2196F3 0%, #1976D2 100%); border: 2px solid transparent; color: #fff; padding: 12px 24px; border-radius: 8px; cursor: pointer; font-weight: bold; transition: all 0.3s;">
+            😐 Normal
+          </button>
+          <button class="difficulty-btn" data-difficulty="hard" style="background: linear-gradient(135deg, #FF9800 0%, #F57C00 100%); border: 2px solid transparent; color: #fff; padding: 12px 24px; border-radius: 8px; cursor: pointer; font-weight: bold; transition: all 0.3s;">
+            😰 Hard
+          </button>
+          <button class="difficulty-btn" data-difficulty="nightmare" style="background: linear-gradient(135deg, #f44336 0%, #c62828 100%); border: 2px solid transparent; color: #fff; padding: 12px 24px; border-radius: 8px; cursor: pointer; font-weight: bold; transition: all 0.3s;">
+            💀 Nightmare
+          </button>
+        </div>
+      </div>
+      
+      <div style="margin-top: 40px; padding-top: 20px; border-top: 1px solid rgba(255, 68, 68, 0.3);">
+        <p style="color: #666; font-size: 14px;">Version 1.0.0 | Made by Shivank Mishra</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- How to Play Screen -->
+  <div id="howToPlayMenu" class="overlay" style="display: none;">
+    <div class="menu-box" style="max-width: 700px; text-align: left;">
+      <h2 style="text-align: center;">📖 How to Play</h2>
+      
+      <div style="max-height: 400px; overflow-y: auto; padding: 20px; background: rgba(0,0,0,0.3); border-radius: 8px; margin: 20px 0;">
+        <h3 style="color: #00ff88; margin-top: 15px;">🎯 Objective</h3>
+        <p style="color: #ddd; margin-bottom: 15px;">
+          Prevent enemies from reaching the end of the path. You lose a life for each enemy that escapes. Survive all 10 waves to win!
+        </p>
+        
+        <h3 style="color: #00ff88; margin-top: 15px;">🏗️ Building Towers</h3>
+        <p style="color: #ddd; margin-bottom: 15px;">
+          1. Click a tower type in the bottom menu<br>
+          2. Click on the grass (not the path) to place it<br>
+          3. Towers automatically shoot at enemies in range
+        </p>
+        
+        <h3 style="color: #00ff88; margin-top: 15px;">🔫 Tower Types</h3>
+        <ul style="color: #ddd; margin-left: 20px; margin-bottom: 15px;">
+          <li><strong style="color: #4a9eff;">Basic ($100)</strong> - Balanced tower, good all-around</li>
+          <li><strong style="color: #ff6b6b;">Sniper ($200)</strong> - Long range, high damage, slow fire</li>
+          <li><strong style="color: #ff922b;">Splash ($250)</strong> - Area damage, hits multiple enemies</li>
+          <li><strong style="color: #4dabf7;">Ice ($175)</strong> - Slows enemies down</li>
+          <li><strong style="color: #b197fc;">Laser ($350)</strong> - Most powerful, very expensive</li>
+        </ul>
+        
+        <h3 style="color: #00ff88; margin-top: 15px;">⬆️ Upgrading</h3>
+        <p style="color: #ddd; margin-bottom: 15px;">
+          Click on a placed tower to see its stats. You can upgrade it for increased damage, range, and fire rate, or sell it for 70% of its value.
+        </p>
+        
+        <h3 style="color: #00ff88; margin-top: 15px;">💰 Money</h3>
+        <p style="color: #ddd; margin-bottom: 15px;">
+          • Earn money by defeating enemies<br>
+          • Bonus money after completing each wave<br>
+          • Spend wisely on towers and upgrades
+        </p>
+        
+        <h3 style="color: #00ff88; margin-top: 15px;">💡 Tips</h3>
+        <ul style="color: #ddd; margin-left: 20px;">
+          <li>Place towers at corners where enemies slow down</li>
+          <li>Mix different tower types for best defense</li>
+          <li>Upgrade existing towers instead of building too many</li>
+          <li>Save money for expensive towers in later waves</li>
+        </ul>
+      </div>
+      
+      <div style="text-align: center;">
+        <button id="backToMenuBtn" class="menu-btn">⬅️ Back to Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Canvas -->
+  <canvas id="gameCanvas" style="display: none;"></canvas>
+  
+  <!-- HUD Overlay -->
+  <div id="hud" style="display: none;">
+    <!-- Top Bar -->
+    <div id="topBar">
+      <div class="hud-group">
+        <span class="hud-icon">❤️</span>
+        <span id="lives">20</span>
+      </div>
+      <div class="hud-group">
+        <span class="hud-icon">💰</span>
+        <span id="money">500</span>
+      </div>
+      <div class="hud-group">
+        <span class="hud-icon">🌊</span>
+        <span id="wave">1/10</span>
+      </div>
+      <div class="hud-group">
+        <span class="hud-icon">💀</span>
+        <span id="kills">0</span>
+      </div>
+      <button id="pauseBtn" class="icon-btn">⏸️</button>
+      <button id="muteBtn" class="icon-btn">🔊</button>
+    </div>
+    
+    <!-- Hotkey Hint -->
+    <div id="hotkeyHint" style="position: absolute; top: 100px; left: 20px; background: rgba(0,0,0,0.8); padding: 10px 15px; border-radius: 8px; border: 1px solid #ff4444; font-size: 12px; color: #fff;">
+      <div><kbd>1-9</kbd> Select Tower | <kbd>Space</kbd> Start Wave | <kbd>P</kbd> Pause | <kbd>M</kbd> Mute</div>
+    </div>
+
+    <!-- Tower Selection Menu -->
+    <div id="towerMenu">
+      <div class="tower-btn" data-type="basic" data-cost="100">
+        <div class="tower-icon" style="background: linear-gradient(135deg, #4a9eff 0%, #2d5f9e 100%);">🔫</div>
+        <div class="tower-name">Basic</div>
+        <div class="tower-cost">💰 100</div>
+      </div>
+      
+      <div class="tower-btn" data-type="sniper" data-cost="200">
+        <div class="tower-icon" style="background: linear-gradient(135deg, #ff6b6b 0%, #c92a2a 100%);">🎯</div>
+        <div class="tower-name">Sniper</div>
+        <div class="tower-cost">💰 200</div>
+      </div>
+      
+      <div class="tower-btn" data-type="splash" data-cost="250">
+        <div class="tower-icon" style="background: linear-gradient(135deg, #ff922b 0%, #d9480f 100%);">💣</div>
+        <div class="tower-name">Splash</div>
+        <div class="tower-cost">💰 250</div>
+      </div>
+      
+      <div class="tower-btn" data-type="ice" data-cost="175">
+        <div class="tower-icon" style="background: linear-gradient(135deg, #4dabf7 0%, #1971c2 100%);">❄️</div>
+        <div class="tower-name">Ice</div>
+        <div class="tower-cost">💰 175</div>
+      </div>
+      
+      <div class="tower-btn" data-type="laser" data-cost="350">
+        <div class="tower-icon" style="background: linear-gradient(135deg, #b197fc 0%, #7950f2 100%);">⚡</div>
+        <div class="tower-name">Laser</div>
+        <div class="tower-cost">💰 350</div>
+      </div>
+      
+      <div class="tower-btn" data-type="tesla" data-cost="300">
+        <div class="tower-icon" style="background: linear-gradient(135deg, #a78bfa 0%, #6d28d9 100%);">🌩️</div>
+        <div class="tower-name">Tesla</div>
+        <div class="tower-cost">💰 300</div>
+      </div>
+      
+      <div class="tower-btn" data-type="poison" data-cost="225">
+        <div class="tower-icon" style="background: linear-gradient(135deg, #84cc16 0%, #65a30d 100%);">☠️</div>
+        <div class="tower-name">Poison</div>
+        <div class="tower-cost">💰 225</div>
+      </div>
+      
+      <div class="tower-btn" data-type="flame" data-cost="280">
+        <div class="tower-icon" style="background: linear-gradient(135deg, #f97316 0%, #ea580c 100%);">🔥</div>
+        <div class="tower-name">Flame</div>
+        <div class="tower-cost">💰 280</div>
+      </div>
+      
+      <div class="tower-btn" data-type="golden" data-cost="500">
+        <div class="tower-icon" style="background: linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%);">👑</div>
+        <div class="tower-name">Golden</div>
+        <div class="tower-cost">💰 500</div>
+      </div>
+
+      <button id="startWaveBtn" class="start-wave-btn">
+        <span>▶️ START WAVE</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Pause Menu Overlay -->
+  <div id="pauseMenu" class="overlay" style="display: none;">
+    <div class="menu-box">
+      <h2>⏸️ PAUSED</h2>
+      <button id="resumeBtn" class="menu-btn">▶️ Resume</button>
+      <button id="restartBtn" class="menu-btn">🔄 Restart</button>
+      <button id="mainMenuBtn" class="menu-btn">🏠 Main Menu</button>
+    </div>
+  </div>
+
+  <!-- Game Over Overlay -->
+  <div id="gameOverMenu" class="overlay" style="display: none;">
+    <div class="menu-box">
+      <h2>💀 GAME OVER</h2>
+      <p>Wave Reached: <span id="finalWave">0</span></p>
+      <p>Enemies Killed: <span id="finalKills">0</span></p>
+      <button id="restartBtn2" class="menu-btn">🔄 Play Again</button>
+      <button id="mainMenuBtn2" class="menu-btn">🏠 Main Menu</button>
+    </div>
+  </div>
+
+  <!-- Victory Overlay -->
+  <div id="victoryMenu" class="overlay" style="display: none;">
+    <div class="menu-box">
+      <h2>🎉 VICTORY!</h2>
+      <p>You survived all waves!</p>
+      <div id="victoryStats" style="margin: 20px 0; text-align: left; background: rgba(0,0,0,0.3); padding: 15px; border-radius: 8px;">
+        <p>Enemies Killed: <span id="victoryKills">0</span></p>
+        <p>Money Earned: <span id="victoryMoney">0</span></p>
+        <p>Accuracy: <span id="victoryAccuracy">0</span>%</p>
+        <p>Towers Built: <span id="victoryTowers">0</span></p>
+      </div>
+      <button id="restartBtn3" class="menu-btn">🔄 Play Again</button>
+      <button id="mainMenuBtn3" class="menu-btn">🏠 Main Menu</button>
+    </div>
+  </div>
+
+  <!-- Tower Info Panel (shows when tower selected) -->
+  <div id="towerInfo" style="display: none;">
+    <h3 id="towerInfoName">Tower Name</h3>
+    <div id="towerInfoStats"></div>
+    <button id="upgradeTowerBtn" class="menu-btn">⬆️ Upgrade (<span id="upgradeCost">0</span>💰)</button>
+    <button id="sellTowerBtn" class="menu-btn">💰 Sell (<span id="sellValue">0</span>💰)</button>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
