@@ -78,6 +78,8 @@
     selectedTower: null,
     selectedTowerType: null,
     placingTower: false,
+    selectedBuildingType: null,
+    placingBuilding: false,
     map: [],
     path: [],
     waveActive: false,
@@ -85,7 +87,13 @@
     enemiesPerWave: 0,
     spawnTimer: 0,
     spawnInterval: 1.5,
-    lastTime: 0
+    lastTime: 0,
+    buildings: [], // AI, GPU, Power buildings
+    wires: [], // Wire connections
+    pulses: [], // Electrical pulses on wires
+    connectingWire: null, // Currently placing wire
+    wireMode: false, // Whether in wire placement mode
+    devMode: false // Whether dev commands are enabled
   };
 
   // ============================================
@@ -266,6 +274,45 @@
   }
 
   // ============================================
+  // BUILDING DEFINITIONS
+  // ============================================
+  const BUILDING_TYPES = {
+    ai: {
+      name: 'AI Building',
+      cost: 1000,
+      color: '#00ff88',
+      sellValue: 700
+    },
+    gpu1: {
+      name: 'AURA 360 10GB GPU',
+      cost: 500,
+      fireRateModifier: 0.2, // +20%
+      color: '#4a9eff',
+      sellValue: 350
+    },
+    gpu2: {
+      name: 'AURA 6700 67GB GPU',
+      cost: 800,
+      fireRateModifier: 0.01, // +1%
+      color: '#9d4edd',
+      sellValue: 560
+    },
+    gpu3: {
+      name: 'AURA 70,000 20000GB GPU',
+      cost: 1200,
+      fireRateModifier: -0.2, // -20%
+      color: '#ff006e',
+      sellValue: 840
+    },
+    power: {
+      name: 'Power Building',
+      cost: 600,
+      color: '#ffd60a',
+      sellValue: 420
+    }
+  };
+
+  // ============================================
   // TOWER CLASS
   // ============================================
   class Tower {
@@ -278,9 +325,26 @@
       this.target = null;
       this.level = 1;
       this.totalCost = this.stats.cost;
+      this.baseFireRate = this.stats.fireRate; // Store base fire rate
     }
 
     update(dt) {
+      // Calculate fire rate modifier from powered GPU buildings
+      let fireRateMultiplier = 1.0;
+      for (const building of game.buildings) {
+        if (building.type && building.type.startsWith('gpu') && building.powered) {
+          fireRateMultiplier += building.fireRateModifier;
+        }
+      }
+      
+      // Apply modified fire rate (ensure minimum of 0.1)
+      const modifiedFireRate = Math.max(0.1, this.baseFireRate / Math.max(0.1, fireRateMultiplier));
+      // #region agent log
+      if (fireRateMultiplier <= 0 || isNaN(fireRateMultiplier) || !isFinite(fireRateMultiplier)) {
+        fetch('http://127.0.0.1:7242/ingest/bcdb17a9-1cfa-402a-bab1-4f8e3838648e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'game.js:340',message:'Fire rate calculation error',data:{fireRateMultiplier:fireRateMultiplier,baseFireRate:this.baseFireRate,modifiedFireRate:modifiedFireRate,poweredGPUs:game.buildings.filter(b=>b.type&&b.type.startsWith('gpu')&&b.powered).length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
+      }
+      // #endregion
+      
       this.cooldown = Math.max(0, this.cooldown - dt);
       
       // Find target
@@ -291,7 +355,7 @@
       // Shoot at target
       if (this.target && this.cooldown === 0) {
         this.shoot();
-        this.cooldown = this.stats.fireRate;
+        this.cooldown = modifiedFireRate;
       }
     }
 
@@ -330,6 +394,10 @@
     }
 
     upgrade() {
+      // #region agent log
+      const statsBefore = {damage:this.stats.damage,range:this.stats.range,fireRate:this.stats.fireRate,upgradeCost:this.stats.upgradeCost};
+      fetch('http://127.0.0.1:7242/ingest/bcdb17a9-1cfa-402a-bab1-4f8e3838648e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'game.js:390',message:'Tower.upgrade entry',data:{towerType:this.type,level:this.level,statsBefore:statsBefore,statsObjectId:Object.keys(this.stats).length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+      // #endregion
       if (game.money < this.stats.upgradeCost) return false;
       
       game.money -= this.stats.upgradeCost;
@@ -342,6 +410,10 @@
       this.stats.fireRate *= 0.9;
       this.stats.upgradeCost = Math.floor(this.stats.upgradeCost * 1.5);
       this.stats.sellValue = Math.floor(this.totalCost * 0.7);
+      // #region agent log
+      const statsAfter = {damage:this.stats.damage,range:this.stats.range,fireRate:this.stats.fireRate,upgradeCost:this.stats.upgradeCost};
+      fetch('http://127.0.0.1:7242/ingest/bcdb17a9-1cfa-402a-bab1-4f8e3838648e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'game.js:402',message:'Tower.upgrade after mutation',data:{statsAfter:statsAfter,allTowersOfType:game.towers.filter(t=>t.type===this.type).length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+      // #endregion
       
       return true;
     }
@@ -378,6 +450,274 @@
         ctx.arc(this.x, this.y, this.stats.range, 0, Math.PI * 2);
         ctx.stroke();
       }
+    }
+  }
+
+  // ============================================
+  // BUILDING CLASSES
+  // ============================================
+  class Building {
+    constructor(x, y, type) {
+      this.x = x;
+      this.y = y;
+      this.type = type;
+      this.stats = { ...BUILDING_TYPES[type] };
+      this.totalCost = this.stats.cost;
+      this.connections = []; // Connected buildings via wires
+      this.powered = false; // Whether powered (for GPU)
+      this.lightIntensity = 0; // For lighting effect
+    }
+
+    sell() {
+      // Remove all wires connected to this building
+      game.wires = game.wires.filter(wire => 
+        wire.from !== this && wire.to !== this
+      );
+      game.money += this.stats.sellValue;
+      return true;
+    }
+
+    draw(ctx) {
+      const size = 20;
+      ctx.fillStyle = this.stats.color;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, size, 0, Math.PI * 2);
+      ctx.fill();
+      
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      
+      // Name label
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 10px Arial';
+      ctx.textAlign = 'center';
+      const nameParts = this.stats.name.split(' ');
+      ctx.fillText(nameParts[0], this.x, this.y - 25);
+      if (nameParts.length > 1) {
+        ctx.fillText(nameParts.slice(1).join(' '), this.x, this.y - 35);
+      }
+    }
+  }
+
+  class AIBuilding extends Building {
+    constructor(x, y) {
+      super(x, y, 'ai');
+      this.upgradeTarget = null;
+      this.upgradeCheckTimer = 0;
+      this.autoStartWave = true;
+      this.connectedToGPU = false; // Whether connected to a powered GPU
+    }
+
+    update(dt) {
+      // Check if connected to a powered GPU building via wire
+      this.connectedToGPU = false;
+      for (const wire of game.wires) {
+        const fromGPU = wire.from.type && wire.from.type.startsWith('gpu') && wire.from.powered;
+        const toGPU = wire.to.type && wire.to.type.startsWith('gpu') && wire.to.powered;
+        const fromAI = wire.from.type === 'ai';
+        const toAI = wire.to.type === 'ai';
+        
+        if ((fromGPU && toAI) || (fromAI && toGPU)) {
+          this.connectedToGPU = true;
+          break;
+        }
+      }
+
+      // Only function if connected to a powered GPU
+      if (!this.connectedToGPU) {
+        return;
+      }
+
+      // Auto-start next wave
+      if (!game.waveActive && this.autoStartWave && game.wave < game.maxWave) {
+        startWave();
+      }
+
+      // Auto-upgrade towers
+      this.upgradeCheckTimer += dt;
+      if (this.upgradeCheckTimer >= 2.0) { // Check every 2 seconds
+        this.upgradeCheckTimer = 0;
+        this.autoUpgrade();
+      }
+    }
+
+    autoUpgrade() {
+      // Find a tower that can be upgraded
+      for (const tower of game.towers) {
+        if (game.money >= tower.stats.upgradeCost) {
+          tower.upgrade();
+          updateHUD();
+          return;
+        }
+      }
+    }
+
+    draw(ctx) {
+      super.draw(ctx);
+      
+      // AI indicator (green if connected to GPU, gray if not)
+      ctx.fillStyle = this.connectedToGPU ? '#00ff88' : '#666';
+      ctx.font = 'bold 14px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('AI', this.x, this.y + 5);
+      
+      // Pulsing effect (only when connected to GPU)
+      if (this.connectedToGPU) {
+        const pulse = Math.sin(Date.now() / 500) * 0.3 + 0.7;
+        ctx.globalAlpha = pulse;
+        ctx.fillStyle = 'rgba(0, 255, 136, 0.3)';
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, 25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      } else {
+        // Dimmed effect when not connected
+        ctx.globalAlpha = 0.3;
+        ctx.fillStyle = 'rgba(102, 102, 102, 0.3)';
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, 25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  class GPUBuilding extends Building {
+    constructor(x, y, type) {
+      super(x, y, type);
+      this.fireRateModifier = this.stats.fireRateModifier;
+      this.lightIntensity = 0;
+      this.powered = false; // Start unpowered
+    }
+
+    update(dt) {
+      // Check if connected to power building via wire
+      this.powered = false;
+      for (const wire of game.wires) {
+        if ((wire.from === this && wire.to.type === 'power') ||
+            (wire.to === this && wire.from.type === 'power')) {
+          this.powered = true;
+          break;
+        }
+      }
+      
+      // Update light intensity when powered
+      if (this.powered) {
+        this.lightIntensity = Math.min(1, this.lightIntensity + dt * 2);
+      } else {
+        this.lightIntensity = Math.max(0, this.lightIntensity - dt * 2);
+      }
+    }
+
+    draw(ctx) {
+      super.draw(ctx);
+      
+      // Power indicator
+      if (this.powered) {
+        const glow = this.lightIntensity;
+        ctx.globalAlpha = glow * 0.5;
+        ctx.fillStyle = '#ffff00';
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, 25, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Bright center
+        ctx.globalAlpha = glow;
+        ctx.fillStyle = '#ffff00';
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, 15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      
+      // GPU label
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 10px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('GPU', this.x, this.y + 5);
+    }
+  }
+
+  class PowerBuilding extends Building {
+    constructor(x, y) {
+      super(x, y, 'power');
+    }
+
+    update(dt) {
+      // Power building just exists - GPUBuilding checks for connections
+    }
+
+    draw(ctx) {
+      super.draw(ctx);
+      
+      // Power label
+      ctx.fillStyle = '#000';
+      ctx.font = 'bold 12px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('⚡', this.x, this.y + 5);
+    }
+  }
+
+  // ============================================
+  // WIRE CLASS
+  // ============================================
+  class Wire {
+    constructor(from, to) {
+      this.from = from;
+      this.to = to;
+      this.length = Math.hypot(to.x - from.x, to.y - from.y);
+    }
+
+    draw(ctx) {
+      ctx.strokeStyle = '#888';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(this.from.x, this.from.y);
+      ctx.lineTo(this.to.x, this.to.y);
+      ctx.stroke();
+    }
+
+    getPointAtProgress(progress) {
+      const x = this.from.x + (this.to.x - this.from.x) * progress;
+      const y = this.from.y + (this.to.y - this.from.y) * progress;
+      return { x, y };
+    }
+  }
+
+  // ============================================
+  // ELECTRICAL PULSE CLASS
+  // ============================================
+  class Pulse {
+    constructor(wire) {
+      this.wire = wire;
+      this.progress = 0;
+      this.speed = 0.3; // Progress per second
+      this.size = 6;
+      this.color = '#00ffff';
+    }
+
+    update(dt) {
+      this.progress += this.speed * dt;
+      return this.progress >= 1.0; // Returns true when pulse reaches end
+    }
+
+    draw(ctx) {
+      const pos = this.wire.getPointAtProgress(this.progress);
+      
+      // Glow effect
+      ctx.globalAlpha = 0.5;
+      ctx.fillStyle = this.color;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, this.size * 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      
+      // Core
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#ffff00';
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, this.size, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
@@ -745,6 +1085,126 @@
   }
 
   // ============================================
+  // BUILDING PLACEMENT
+  // ============================================
+  function canPlaceBuilding(gridX, gridY) {
+    if (gridX < 0 || gridX >= CONFIG.mapWidth || gridY < 0 || gridY >= CONFIG.mapHeight) {
+      return false;
+    }
+    
+    // Check if on path
+    if (game.map[gridY][gridX] === 1) {
+      return false;
+    }
+    
+    // Check if building or tower already exists
+    const x = gridX * CONFIG.tileSize + CONFIG.tileSize / 2;
+    const y = gridY * CONFIG.tileSize + CONFIG.tileSize / 2;
+    
+    for (const building of game.buildings) {
+      const dist = Math.hypot(building.x - x, building.y - y);
+      if (dist < 30) return false;
+    }
+    
+    for (const tower of game.towers) {
+      const dist = Math.hypot(tower.x - x, tower.y - y);
+      if (dist < 30) return false;
+    }
+    
+    return true;
+  }
+
+  function placeBuilding(gridX, gridY, type) {
+    const difficulty = DIFFICULTIES[game.selectedDifficulty];
+    const stats = { ...BUILDING_TYPES[type] };
+    const cost = Math.floor(stats.cost * difficulty.towerCostMultiplier);
+    
+    if (game.money < cost) return false;
+    if (!canPlaceBuilding(gridX, gridY)) return false;
+    
+    const x = gridX * CONFIG.tileSize + CONFIG.tileSize / 2;
+    const y = gridY * CONFIG.tileSize + CONFIG.tileSize / 2;
+    
+    let building;
+    if (type === 'ai') {
+      building = new AIBuilding(x, y);
+    } else if (type.startsWith('gpu')) {
+      building = new GPUBuilding(x, y, type);
+    } else if (type === 'power') {
+      building = new PowerBuilding(x, y);
+    } else {
+      building = new Building(x, y, type);
+    }
+    
+    game.buildings.push(building);
+    game.money -= cost;
+    updateHUD();
+    
+    return true;
+  }
+
+  function getBuildingAt(x, y) {
+    for (const building of game.buildings) {
+      const dist = Math.hypot(building.x - x, building.y - y);
+      if (dist <= 25) return building;
+    }
+    return null;
+  }
+
+  function connectWire(from, to) {
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/bcdb17a9-1cfa-402a-bab1-4f8e3838648e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'game.js:1110',message:'connectWire entry',data:{fromType:from.type,toType:to.type,fromExists:!!from,toExists:!!to},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'E'})}).catch(()=>{});
+    // #endregion
+    // Check if wire already exists
+    for (const wire of game.wires) {
+      if ((wire.from === from && wire.to === to) || 
+          (wire.from === to && wire.to === from)) {
+        // #region agent log
+        fetch('http://127.0.0.1:7242/ingest/bcdb17a9-1cfa-402a-bab1-4f8e3838648e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'game.js:1115',message:'Wire already exists',data:{fromType:from.type,toType:to.type},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'E'})}).catch(()=>{});
+        // #endregion
+        return false;
+      }
+    }
+    
+    // Validate connection types
+    // GPU can connect to AI
+    // Power can connect to GPU
+    if (from.type && from.type.startsWith('gpu') && to.type === 'ai') {
+      game.wires.push(new Wire(from, to));
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/bcdb17a9-1cfa-402a-bab1-4f8e3838648e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'game.js:1123',message:'Wire connected GPU->AI',data:{fromType:from.type,toType:to.type},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'E'})}).catch(()=>{});
+      // #endregion
+      return true;
+    }
+    if (from.type === 'power' && to.type && to.type.startsWith('gpu')) {
+      game.wires.push(new Wire(from, to));
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/bcdb17a9-1cfa-402a-bab1-4f8e3838648e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'game.js:1127',message:'Wire connected Power->GPU',data:{fromType:from.type,toType:to.type},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'E'})}).catch(()=>{});
+      // #endregion
+      return true;
+    }
+    if (to.type && to.type.startsWith('gpu') && from.type === 'ai') {
+      game.wires.push(new Wire(to, from));
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/bcdb17a9-1cfa-402a-bab1-4f8e3838648e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'game.js:1131',message:'Wire connected AI->GPU',data:{fromType:from.type,toType:to.type},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'E'})}).catch(()=>{});
+      // #endregion
+      return true;
+    }
+    if (to.type === 'power' && from.type && from.type.startsWith('gpu')) {
+      game.wires.push(new Wire(to, from));
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/bcdb17a9-1cfa-402a-bab1-4f8e3838648e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'game.js:1135',message:'Wire connected GPU->Power',data:{fromType:from.type,toType:to.type},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'E'})}).catch(()=>{});
+      // #endregion
+      return true;
+    }
+    
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/bcdb17a9-1cfa-402a-bab1-4f8e3838648e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'game.js:1139',message:'Wire connection failed validation',data:{fromType:from.type,toType:to.type},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'E'})}).catch(()=>{});
+    // #endregion
+    return false;
+  }
+
+  // ============================================
   // INPUT HANDLING
   // ============================================
   function setupInput() {
@@ -758,13 +1218,55 @@
       const gridX = Math.floor(x / CONFIG.tileSize);
       const gridY = Math.floor(y / CONFIG.tileSize);
       
-      if (game.placingTower && game.selectedTowerType) {
+      // Wire connection mode
+      if (game.wireMode) {
+        const building = getBuildingAt(x, y);
+        if (building) {
+          if (game.connectingWire) {
+            // Complete wire connection
+            if (connectWire(game.connectingWire.from, building)) {
+              game.connectingWire = null;
+              game.wireMode = false;
+              updateBuildingButtons();
+            }
+          } else {
+            // Start wire connection
+            if (building.type === 'ai' || building.type.startsWith('gpu') || building.type === 'power') {
+              game.connectingWire = { from: building, x, y };
+            }
+          }
+        } else {
+          // Cancel wire mode if clicking empty space
+          game.connectingWire = null;
+          game.wireMode = false;
+          updateBuildingButtons();
+        }
+        return;
+      }
+      
+      // Building placement mode
+      if (game.placingBuilding && game.selectedBuildingType) {
+        if (placeBuilding(gridX, gridY, game.selectedBuildingType)) {
+          game.placingBuilding = false;
+          game.selectedBuildingType = null;
+          updateBuildingButtons();
+        }
+      }
+      // Tower placement mode
+      else if (game.placingTower && game.selectedTowerType) {
         if (placeTower(gridX, gridY, game.selectedTowerType)) {
           game.placingTower = false;
           game.selectedTowerType = null;
           updateTowerButtons();
         }
       } else {
+        // Check if clicking on existing building
+        const clickedBuilding = getBuildingAt(x, y);
+        if (clickedBuilding) {
+          // Could show building info here
+          return;
+        }
+        
         // Check if clicking on existing tower
         const clickedTower = game.towers.find(t => {
           const dist = Math.hypot(t.x - x, t.y - y);
@@ -780,16 +1282,34 @@
     });
     
     game.canvas.addEventListener('mousemove', (e) => {
-      if (!game.placingTower) return;
-      
       const rect = game.canvas.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
       
-      game.canvas.style.cursor = canPlaceTower(
-        Math.floor(x / CONFIG.tileSize),
-        Math.floor(y / CONFIG.tileSize)
-      ) ? 'crosshair' : 'not-allowed';
+      if (game.wireMode && game.connectingWire) {
+        game.connectingWire.x = x;
+        game.connectingWire.y = y;
+        game.canvas.style.cursor = 'crosshair';
+      } else if (game.placingBuilding) {
+        const gridX = Math.floor(x / CONFIG.tileSize);
+        const gridY = Math.floor(y / CONFIG.tileSize);
+        game.canvas.style.cursor = canPlaceBuilding(gridX, gridY) ? 'crosshair' : 'not-allowed';
+      } else if (game.placingTower) {
+        const gridX = Math.floor(x / CONFIG.tileSize);
+        const gridY = Math.floor(y / CONFIG.tileSize);
+        game.canvas.style.cursor = canPlaceTower(gridX, gridY) ? 'crosshair' : 'not-allowed';
+      } else {
+        game.canvas.style.cursor = 'default';
+      }
+    });
+
+    // Keyboard shortcuts
+    document.addEventListener('keydown', (e) => {
+      // CTRL+O to open passcode panel
+      if (e.ctrlKey && (e.key === 'o' || e.key === 'O')) {
+        e.preventDefault();
+        openPasscodePanel();
+      }
     });
   }
 
@@ -797,11 +1317,52 @@
   // UI FUNCTIONS
   // ============================================
   function updateHUD() {
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/bcdb17a9-1cfa-402a-bab1-4f8e3838648e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'game.js:1245',message:'updateHUD entry',data:{kills:game.kills,lives:game.lives,money:game.money,wave:game.wave},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
+    // #endregion
     document.getElementById('lives').textContent = game.lives;
     document.getElementById('money').textContent = game.money;
     document.getElementById('wave').textContent = `${game.wave}/${game.maxWave}`;
+    document.getElementById('kills').textContent = game.kills;
+    // #region agent log
+    const killsEl = document.getElementById('kills');
+    fetch('http://127.0.0.1:7242/ingest/bcdb17a9-1cfa-402a-bab1-4f8e3838648e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'game.js:1249',message:'kills element check',data:{killsElementExists:!!killsEl,currentKills:game.kills},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
+    // #endregion
     
     updateTowerButtons();
+    updateBuildingButtons();
+  }
+
+  function updateBuildingButtons() {
+    const difficulty = DIFFICULTIES[game.selectedDifficulty];
+    
+    document.querySelectorAll('.building-btn').forEach(btn => {
+      const type = btn.dataset.type;
+      const baseCost = parseInt(btn.dataset.cost);
+      const cost = Math.floor(baseCost * difficulty.towerCostMultiplier);
+      
+      if (game.money < cost) {
+        btn.classList.add('disabled');
+      } else {
+        btn.classList.remove('disabled');
+      }
+      
+      if (game.selectedBuildingType === type) {
+        btn.classList.add('selected');
+      } else {
+        btn.classList.remove('selected');
+      }
+    });
+    
+    // Update wire mode button
+    const wireBtn = document.getElementById('wireModeBtn');
+    if (wireBtn) {
+      if (game.wireMode) {
+        wireBtn.classList.add('selected');
+      } else {
+        wireBtn.classList.remove('selected');
+      }
+    }
   }
 
   function updateTowerButtons() {
@@ -883,11 +1444,52 @@
         if (game.money >= cost) {
           game.selectedTowerType = type;
           game.placingTower = true;
+          game.placingBuilding = false;
+          game.wireMode = false;
+          game.selectedBuildingType = null;
           deselectTower();
           updateTowerButtons();
+          updateBuildingButtons();
         }
       });
     });
+    
+    // Building selection
+    document.querySelectorAll('.building-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const type = btn.dataset.type;
+        const difficulty = DIFFICULTIES[game.selectedDifficulty];
+        const baseCost = parseInt(btn.dataset.cost);
+        const cost = Math.floor(baseCost * difficulty.towerCostMultiplier);
+        
+        if (game.money >= cost) {
+          game.selectedBuildingType = type;
+          game.placingBuilding = true;
+          game.placingTower = false;
+          game.wireMode = false;
+          game.selectedTowerType = null;
+          deselectTower();
+          updateTowerButtons();
+          updateBuildingButtons();
+        }
+      });
+    });
+    
+    // Wire mode button
+    const wireBtn = document.getElementById('wireModeBtn');
+    if (wireBtn) {
+      wireBtn.addEventListener('click', () => {
+        game.wireMode = !game.wireMode;
+        game.placingBuilding = false;
+        game.placingTower = false;
+        game.selectedBuildingType = null;
+        game.selectedTowerType = null;
+        game.connectingWire = null;
+        deselectTower();
+        updateTowerButtons();
+        updateBuildingButtons();
+      });
+    }
     
     // Start wave
     document.getElementById('startWaveBtn').addEventListener('click', startWave);
@@ -957,6 +1559,13 @@
     game.selectedTower = null;
     game.selectedTowerType = null;
     game.placingTower = false;
+    game.selectedBuildingType = null;
+    game.placingBuilding = false;
+    game.buildings = [];
+    game.wires = [];
+    game.pulses = [];
+    game.connectingWire = null;
+    game.wireMode = false;
     game.waveActive = false;
     game.enemiesSpawned = 0;
     game.enemiesPerWave = 0;
@@ -987,6 +1596,152 @@
     });
   }
 
+  // ============================================
+  // DEV COMMANDS SYSTEM
+  // ============================================
+  function openPasscodePanel() {
+    const panel = document.getElementById('passcodePanel');
+    panel.style.display = 'flex';
+    const input = document.getElementById('passcodeInput');
+    input.value = '';
+    input.focus();
+  }
+
+  function closePasscodePanel() {
+    document.getElementById('passcodePanel').style.display = 'none';
+    document.getElementById('passcodeInput').value = '';
+  }
+
+  function openDevPanel() {
+    if (!game.devMode) return;
+    document.getElementById('devPanel').style.display = 'flex';
+  }
+
+  function closeDevPanel() {
+    document.getElementById('devPanel').style.display = 'none';
+  }
+
+  function setupDevCommands() {
+    // Passcode panel
+    document.getElementById('passcodeSubmitBtn').addEventListener('click', () => {
+      const input = document.getElementById('passcodeInput');
+      if (input.value === '7994') {
+        game.devMode = true;
+        closePasscodePanel();
+        openDevPanel();
+      } else {
+        input.value = '';
+        input.placeholder = 'Wrong passcode!';
+        setTimeout(() => {
+          input.placeholder = 'Enter passcode...';
+        }, 2000);
+      }
+    });
+
+    document.getElementById('passcodeCancelBtn').addEventListener('click', closePasscodePanel);
+
+    // Allow Enter key to submit passcode
+    document.getElementById('passcodeInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        document.getElementById('passcodeSubmitBtn').click();
+      }
+      if (e.key === 'Escape') {
+        closePasscodePanel();
+      }
+    });
+
+    // Close dev panel
+    document.getElementById('devCloseBtn').addEventListener('click', closeDevPanel);
+
+    // Add Money
+    document.getElementById('devAddMoneyBtn').addEventListener('click', () => {
+      const amount = parseInt(document.getElementById('devMoneyInput').value) || 0;
+      game.money += amount;
+      updateHUD();
+    });
+
+    // Set Lives
+    document.getElementById('devSetLivesBtn').addEventListener('click', () => {
+      const lives = parseInt(document.getElementById('devLivesInput').value) || 0;
+      game.lives = Math.max(0, lives);
+      updateHUD();
+    });
+
+    // Set Wave
+    document.getElementById('devSetWaveBtn').addEventListener('click', () => {
+      const wave = parseInt(document.getElementById('devWaveInput').value) || 1;
+      game.wave = Math.max(0, Math.min(wave, game.maxWave));
+      updateHUD();
+    });
+
+    // Set Kills
+    document.getElementById('devSetKillsBtn').addEventListener('click', () => {
+      const kills = parseInt(document.getElementById('devKillsInput').value) || 0;
+      game.kills = Math.max(0, kills);
+      updateHUD();
+    });
+
+    // Kill All Enemies
+    document.getElementById('devKillAllEnemiesBtn').addEventListener('click', () => {
+      for (const enemy of game.enemies) {
+        if (!enemy.dead) {
+          enemy.die();
+        }
+      }
+      updateHUD();
+    });
+
+    // Complete Current Wave
+    document.getElementById('devCompleteWaveBtn').addEventListener('click', () => {
+      // Kill all enemies
+      for (const enemy of game.enemies) {
+        if (!enemy.dead) {
+          enemy.die();
+        }
+      }
+      // End wave
+      endWave();
+    });
+
+    // Max Upgrade All Towers
+    document.getElementById('devMaxUpgradeAllBtn').addEventListener('click', () => {
+      for (const tower of game.towers) {
+        // Upgrade up to level 10
+        while (tower.level < 10 && game.money >= tower.stats.upgradeCost) {
+          tower.upgrade();
+        }
+      }
+      updateHUD();
+    });
+
+    // Clear All Towers & Buildings
+    document.getElementById('devClearAllBtn').addEventListener('click', () => {
+      if (confirm('Are you sure you want to clear all towers and buildings?')) {
+        game.towers = [];
+        game.buildings = [];
+        game.wires = [];
+        game.pulses = [];
+        game.selectedTower = null;
+        deselectTower();
+        updateHUD();
+      }
+    });
+
+    // Win Game
+    document.getElementById('devWinGameBtn').addEventListener('click', () => {
+      if (confirm('Are you sure you want to win the game?')) {
+        game.wave = game.maxWave;
+        // Kill all enemies
+        for (const enemy of game.enemies) {
+          if (!enemy.dead) {
+            enemy.die();
+          }
+        }
+        victory();
+      }
+    });
+  }
+
   function gameOver() {
     game.gameOver = true;
     document.getElementById('finalWave').textContent = game.wave;
@@ -995,8 +1750,31 @@
   }
 
   function victory() {
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/bcdb17a9-1cfa-402a-bab1-4f8e3838648e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'game.js:1524',message:'victory entry',data:{kills:game.kills,money:game.money,towersCount:game.towers.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
+    // #endregion
     game.victory = true;
     document.getElementById('victoryKills').textContent = game.kills;
+    const victoryMoneyEl = document.getElementById('victoryMoney');
+    const victoryAccuracyEl = document.getElementById('victoryAccuracy');
+    const victoryTowersEl = document.getElementById('victoryTowers');
+    if (victoryMoneyEl) {
+      // Calculate total money earned (current money + all spent)
+      const totalEarned = game.money + game.towers.reduce((sum, t) => sum + t.totalCost, 0) + 
+                         game.buildings.reduce((sum, b) => sum + b.totalCost, 0);
+      victoryMoneyEl.textContent = totalEarned;
+    }
+    if (victoryAccuracyEl) {
+      // Simple accuracy calculation (could be improved)
+      const accuracy = game.kills > 0 ? Math.min(100, Math.round((game.kills / (game.kills + (game.maxWave * 20))) * 100)) : 0;
+      victoryAccuracyEl.textContent = accuracy;
+    }
+    if (victoryTowersEl) {
+      victoryTowersEl.textContent = game.towers.length;
+    }
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/bcdb17a9-1cfa-402a-bab1-4f8e3838648e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'game.js:1528',message:'victory elements check',data:{victoryMoneyExists:!!victoryMoneyEl,victoryAccuracyExists:!!victoryAccuracyEl,victoryTowersExists:!!victoryTowersEl},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
+    // #endregion
     document.getElementById('victoryMenu').style.display = 'flex';
   }
 
@@ -1037,9 +1815,24 @@
       );
     }
     
+    // Draw wires
+    for (const wire of game.wires) {
+      wire.draw(ctx);
+    }
+    
+    // Draw buildings
+    for (const building of game.buildings) {
+      building.draw(ctx);
+    }
+    
     // Draw towers
     for (const tower of game.towers) {
       tower.draw(ctx);
+    }
+    
+    // Draw pulses
+    for (const pulse of game.pulses) {
+      pulse.draw(ctx);
     }
     
     // Draw enemies
@@ -1054,6 +1847,21 @@
     
     // Draw particles
     drawParticles(ctx);
+    
+    // Draw wire placement preview
+    if (game.wireMode && game.connectingWire) {
+      const rect = game.canvas.getBoundingClientRect();
+      const mouseX = game.connectingWire.x;
+      const mouseY = game.connectingWire.y;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(game.connectingWire.from.x, game.connectingWire.from.y);
+      ctx.lineTo(mouseX, mouseY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     
     // Draw placement preview
     if (game.placingTower && game.selectedTowerType) {
@@ -1070,10 +1878,17 @@
     
     updateWave(dt);
     
+    // Update buildings
+    for (const building of game.buildings) {
+      if (building.update) building.update(dt);
+    }
+    
+    // Update towers
     for (const tower of game.towers) {
       tower.update(dt);
     }
     
+    // Update enemies
     for (let i = game.enemies.length - 1; i >= 0; i--) {
       game.enemies[i].update(dt);
       if (game.enemies[i].dead) {
@@ -1081,10 +1896,34 @@
       }
     }
     
+    // Update projectiles
     for (let i = game.projectiles.length - 1; i >= 0; i--) {
       game.projectiles[i].update(dt);
       if (game.projectiles[i].dead) {
         game.projectiles.splice(i, 1);
+      }
+    }
+    
+    // Update pulses
+    for (let i = game.pulses.length - 1; i >= 0; i--) {
+      if (game.pulses[i].update(dt)) {
+        game.pulses.splice(i, 1);
+      }
+    }
+    
+    // Spawn new pulses on active wires (GPU to AI)
+    for (const wire of game.wires) {
+      const fromGPU = wire.from.type && wire.from.type.startsWith('gpu');
+      const toAI = wire.to.type === 'ai';
+      const fromAI = wire.from.type === 'ai';
+      const toGPU = wire.to.type && wire.to.type.startsWith('gpu');
+      
+      if ((fromGPU && toAI && wire.from.powered) || (fromAI && toGPU && wire.to.powered)) {
+        const gpuBuilding = fromGPU ? wire.from : wire.to;
+        // Spawn pulse every 2 seconds if GPU is powered
+        if (gpuBuilding.powered && Math.random() < dt * 0.5) {
+          game.pulses.push(new Pulse(wire));
+        }
       }
     }
     
@@ -1115,6 +1954,7 @@
     setupUI();
     setupInput();
     setupDifficultySelection();
+    setupDevCommands();
     resetGame();
     updateHUD();
     
